@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1d4e89" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icon.png" />
+    <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;600;800&display=swap" rel="stylesheet" />
+    <title>Kuldeep’s Worksheet</title>
+  </head>
+  <body>
+    <main>
+      <h1>Kuldeep’s Worksheet</h1>
+      <p id="msg" class="mute" role="status">Loading your work…</p>
+      <div class="row">
+        <button id="tHome" type="button">🏠 Home</button>
+        <button id="tSites" type="button">📁 Sites</button>
+        <button id="tQuotes" type="button">🧾 Quotes</button>
+      </div>
+      <div id="view"></div>
+      <p class="row">
+        <button id="bNotify" type="button">🔔 Reminders</button>
+        <button id="bBackup" type="button">💾 Backup</button>
+        <button id="bOut" type="button">Log out</button>
+      </p>
+    </main>
+
+    <button id="add" type="button">+ Add work</button>
+
+    <dialog id="login">
+      <h2>Log in</h2>
+      <label>Email<input id="lEmail" type="email" autocomplete="username" /></label>
+      <label>Password<input id="lPass" type="password" autocomplete="current-password" /></label>
+      <p id="lErr" role="alert"></p>
+      <button id="bLogin" type="button" class="primary wide">Log in</button>
+    </dialog>
+
+    <dialog id="dlg">
+      <h2 id="wHead"></h2>
+      <label>Work<input id="fName" maxlength="200" /></label>
+      <label>Site<input id="fSite" list="siteList" maxlength="60" /></label>
+      <datalist id="siteList"></datalist>
+      <div class="row">
+        <label>Status
+          <select id="fStatus">
+            <option value="Pending">Pending</option>
+            <option value="Running">Running</option>
+            <option value="Done">Done</option>
+          </select>
+        </label>
+        <label>Priority
+          <select id="fPri">
+            <option value="Normal">Normal</option>
+            <option value="Urgent">Urgent</option>
+          </select>
+        </label>
+      </div>
+      <label>Date<input id="fDate" type="date" /></label>
+      <div class="row" style="margin-bottom:10px">
+        <button id="bToday" type="button">Today</button>
+        <button id="bTom" type="button">Tomorrow</button>
+      </div>
+      <label>Note<textarea id="fNote" rows="3" maxlength="1000"></textarea></label>
+      <p id="err" role="alert"></p>
+      <div class="row">
+        <button id="bDel" type="button">Delete</button>
+        <button id="bClose" type="button">Cancel</button>
+        <button id="bSave" type="button" class="primary">Save</button>
+      </div>
+    </dialog>
+
+    <dialog id="sdlg">
+      <h2 id="sHead"></h2>
+      <label>Site name<input id="sName" maxlength="60" /></label>
+      <label>Location<input id="sLoc" maxlength="200" placeholder="Area, city or address" /></label>
+      <label>Full details<textarea id="sInfo" rows="7" maxlength="4000" placeholder="What work will be done and how, material, people, contact"></textarea></label>
+      <p id="sErr" role="alert"></p>
+      <div class="row">
+        <button id="sClose" type="button">Cancel</button>
+        <button id="sSave" type="button" class="primary">Save site</button>
+      </div>
+    </dialog>
+
+    <input id="file" type="file" accept="application/pdf,.pdf" hidden />
+
+    <dialog id="qdlg">
+      <h2 id="qHead"></h2>
+      <label>Client or quotation name<input id="qName" maxlength="200" /></label>
+      <label>Site<input id="qPlace" list="siteList" maxlength="60" /></label>
+      <div class="row">
+        <label>Date<input id="qDate" type="date" /></label>
+        <label>Amount (₹)<input id="qAmt" inputmode="decimal" maxlength="20" /></label>
+      </div>
+      <label>Status
+        <select id="qStatus">
+          <option value="Draft">Draft</option>
+          <option value="Sent">Sent</option>
+          <option value="Approved">Approved</option>
+          <option value="Rejected">Rejected</option>
+        </select>
+      </label>
+      <label>Quotation details<textarea id="qInfo" rows="7" maxlength="4000" placeholder="Items, quantity, rate, terms"></textarea></label>
+      <label>What changed<input id="qWhy" maxlength="300" /></label>
+      <p id="qErr" role="alert"></p>
+      <div class="row">
+        <button id="qDel" type="button">Delete</button>
+        <button id="qClose" type="button">Cancel</button>
+        <button id="qSave" type="button" class="primary">Save</button>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

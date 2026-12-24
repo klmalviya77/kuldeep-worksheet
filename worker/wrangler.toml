@@ -1,0 +1,11 @@
+name = "kuldeep-worksheet-pdf-api"
+main = "index.ts"
+compatibility_date = "2024-12-01"
+
+[[r2_buckets]]
+binding = "PDF_BUCKET"
+bucket_name = "kuldeep-worksheet-pdfs"
+
+[vars]
+SUPABASE_URL = "https://wbmufzaxerqtnbqdwerc.supabase.co"
+ALLOWED_ORIGIN = "*"
