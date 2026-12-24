@@ -1013,6 +1013,36 @@ function startApp(): void {
   void loadData();
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+let deferredPrompt: BeforeInstallPromptEvent | null = null;
+const installBtn = document.getElementById('bInstall') as HTMLButtonElement | null;
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e as BeforeInstallPromptEvent;
+  if (installBtn) installBtn.hidden = false;
+});
+
+if (installBtn) {
+  installBtn.onclick = async () => {
+    closeMenu();
+    if (!deferredPrompt) return;
+    await deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    installBtn.hidden = true;
+  };
+}
+
+window.addEventListener('appinstalled', () => {
+  deferredPrompt = null;
+  if (installBtn) installBtn.hidden = true;
+});
+
 async function init(): Promise<void> {
   loadUiState();
   render();
@@ -1048,5 +1078,6 @@ async function init(): Promise<void> {
     }
   });
 }
+
 
 void init();
