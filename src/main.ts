@@ -21,7 +21,6 @@ import type {
 } from './types';
 import { $, btn, day, dmy, el, formatError, newId, rupees } from './utils/dom';
 
-// Persistent UI state key
 const UI_STATE_KEY = 'kw_ui_state';
 
 interface UiState {
@@ -55,7 +54,31 @@ let assets: AssetProvider | null = null;
 let pdfTarget: PdfItem | null = null;
 let uploadJobs: UploadJob[] = [];
 
-// Load & save last open view
+function setProfileLabel(email?: string | null): void {
+  const label = $('profileName');
+  if (!email) {
+    label.textContent = 'Not logged in';
+    return;
+  }
+  const cleanName = email.split('@')[0] || email;
+  label.textContent = `${cleanName} (${email})`;
+}
+
+function closeMenu(): void {
+  const panel = $('menuPanel');
+  const button = $('menuBtn');
+  panel.hidden = true;
+  button.setAttribute('aria-expanded', 'false');
+}
+
+function toggleMenu(): void {
+  const panel = $('menuPanel');
+  const button = $('menuBtn');
+  const nextHidden = !panel.hidden;
+  panel.hidden = nextHidden;
+  button.setAttribute('aria-expanded', String(!nextHidden));
+}
+
 function loadUiState(): void {
   try {
     const raw = localStorage.getItem(UI_STATE_KEY);
@@ -82,7 +105,7 @@ function saveUiState(): void {
   }
 }
 
-// Upload progress banner (created once at top of <main>)
+// Upload progress banner
 function getUploadBanner(): HTMLDivElement {
   let banner = document.getElementById('uploadBanner') as HTMLDivElement | null;
   if (!banner) {
@@ -243,12 +266,102 @@ function taskCard(t: TaskItem): HTMLDivElement {
   return card;
 }
 
+function renderGlobalSearchResults(box: HTMLElement, query: string): void {
+  box.replaceChildren();
+
+  const matchedTasks = tasks().filter(
+    (t) =>
+      matchFilter[filter](t) &&
+      `${t.name} ${t.site} ${t.note} ${t.status} ${t.pri}`.toLowerCase().includes(query)
+  );
+
+  const matchedSites = sites()
+    .map((name) => ({ name, info: siteInfo(name) }))
+    .filter(({ name, info }) =>
+      `${name} ${info.location || ''} ${info.details || ''}`.toLowerCase().includes(query)
+    );
+
+  const matchedQuotes = all().filter(
+    (x): x is QuoteItem =>
+      x.type === 'quote' &&
+      `${x.name} ${x.place} ${x.status} ${x.revs.map((r) => `${r.amount} ${r.info} ${r.why}`).join(' ')}`
+        .toLowerCase()
+        .includes(query)
+  );
+
+  const matchedPdfs = all().filter(
+    (x): x is PdfItem =>
+      x.type === 'pdf' &&
+      `${x.place} ${x.files.map((f) => f.name).join(' ')}`.toLowerCase().includes(query)
+  );
+
+  if (matchedTasks.length) {
+    box.append(el('h2', '', `Work (${matchedTasks.length})`), ...matchedTasks.map(taskCard));
+  }
+
+  if (matchedSites.length) {
+    box.append(el('h2', '', `Sites (${matchedSites.length})`));
+    matchedSites.forEach(({ name, info }) => {
+      const card = el('div', 'box folder');
+      card.append(el('b', '', `📁 ${name}`));
+      if (info.location) card.append(el('p', '', `📍 ${info.location}`));
+      if (info.details) card.append(el('small', '', info.details.slice(0, 120)));
+      const act = el('div', 'act');
+      act.append(
+        btn('Open site', 'primary', () => {
+          tab = 'sites';
+          site = name;
+          filter = 'All';
+          searchQuery = '';
+          saveUiState();
+          render();
+        })
+      );
+      card.append(act);
+      box.append(card);
+    });
+  }
+
+  if (matchedQuotes.length) {
+    box.append(el('h2', '', `Quotes (${matchedQuotes.length})`));
+    matchedQuotes.forEach((x) => {
+      const rev = x.revs.at(-1);
+      const card = el('div', 'box folder');
+      card.append(
+        el('b', '', `🧾 ${x.name}`),
+        el('p', '', [x.place, rupees(rev?.amount), x.status].filter(Boolean).join(', '))
+      );
+      const act = el('div', 'act');
+      act.append(btn('✏️ Edit', '', () => openQuote(x)));
+      card.append(act);
+      box.append(card);
+    });
+  }
+
+  if (matchedPdfs.length) {
+    box.append(el('h2', '', `PDFs (${matchedPdfs.length})`));
+    matchedPdfs.forEach((item) => box.append(pdfCard(item)));
+  }
+
+  if (!matchedTasks.length && !matchedSites.length && !matchedQuotes.length && !matchedPdfs.length) {
+    box.append(el('p', 'mute', `Nothing found for “${query}”.`));
+  }
+}
+
 function renderTaskList(box: HTMLElement): void {
+  const q = searchQuery.trim().toLowerCase();
+
+  // On Home, typing triggers GLOBAL search across Work, Sites, Quotes & PDFs
+  if (!site && tab === 'home' && q) {
+    renderGlobalSearchResults(box, q);
+    return;
+  }
+
   const filtered = tasks().filter(
     (t) =>
       (!site || sameSite(t.site, site)) &&
       matchFilter[filter](t) &&
-      `${t.name} ${t.site} ${t.note}`.toLowerCase().includes(searchQuery)
+      (!q || `${t.name} ${t.site} ${t.note} ${t.status}`.toLowerCase().includes(q))
   );
 
   box.replaceChildren();
@@ -303,7 +416,11 @@ function pdfCard(item: PdfItem): HTMLDivElement {
       e.preventDefault();
       openPdfInDrive(ver, item.pdf_path);
     };
-    p.append(a, el('br'), el('small', '', `${i ? `Revision ${i}` : 'Original'}, ${dmy(ver.date)} · Opens in Drive`));
+    p.append(
+      a,
+      el('br'),
+      el('small', '', `${item.place ? `${item.place} · ` : ''}${i ? `Revision ${i}` : 'Original'}, ${dmy(ver.date)} · Drive`)
+    );
     return p;
   };
 
@@ -335,7 +452,7 @@ function pdfCard(item: PdfItem): HTMLDivElement {
           try {
             await assets.remove(ver.asset);
           } catch {
-            // Keep app delete successful even if Drive trash call fails
+            // Keep app delete successful
           }
         }
       }
@@ -479,27 +596,23 @@ function render(): void {
     return;
   }
 
+  // Open Site header (compact so Pending / Running / Done stays RIGHT at the top)
   if (site) {
-    const info = siteInfo(site);
-    const box = el('div', 'box');
-    box.append(
-      el('p', '', `📍 ${info.location || 'No location yet'}`),
-      el('p', '', info.details || 'No details yet'),
-      btn('✏️ Edit site', '', () => openSite(site))
-    );
-    view.append(
+    const topBar = el('div', 'site-top-bar');
+    topBar.append(
       el('h2', '', `📁 ${site}`),
-      box,
       btn('‹ All sites', '', () => {
         site = null;
         filter = 'All';
+        searchQuery = '';
         saveUiState();
         render();
       })
     );
+    view.append(topBar);
   }
 
-  // Strictly scoped to the open site when `site` is set
+  // Pending / Running / Done stats bar (always at the top!)
   const mine = tasks().filter((t) => !site || sameSite(t.site, site));
   const count = (f: FilterName): number => mine.filter(matchFilter[f]).length;
   const pickFilter = (f: FilterName) => () => {
@@ -522,17 +635,34 @@ function render(): void {
 
   const search = el('input');
   search.type = 'search';
-  search.placeholder = site ? `Search work in ${site}` : 'Search work or site';
+  search.placeholder = site
+    ? `Search work in ${site}`
+    : 'Search all work, sites, quotes, PDFs…';
   search.value = searchQuery;
 
-  const listBox = el('div');
-  search.oninput = () => {
-    searchQuery = search.value.toLowerCase();
+  const listBox = el('div', 'task-grid');
+  const handleSearch = () => {
+    searchQuery = search.value;
     renderTaskList(listBox);
   };
+  search.addEventListener('input', handleSearch);
+  search.addEventListener('search', handleSearch);
 
   view.append(stats, chips, search, listBox);
   renderTaskList(listBox);
+
+  // Site location / details card neatly below the site's work list
+  if (site) {
+    const info = siteInfo(site);
+    const infoCard = el('div', 'box site-info-card');
+    infoCard.append(
+      el('b', '', `Site details: ${site}`),
+      el('p', '', `📍 ${info.location || 'No location yet'}`),
+      el('p', '', info.details || 'No details yet'),
+      btn('✏️ Edit site', '', () => openSite(site))
+    );
+    view.append(infoCard);
+  }
 }
 
 // Dialogs
@@ -620,7 +750,7 @@ async function remind(force: boolean): Promise<void> {
   }
 }
 
-// Background PDF upload (never blocks navigation or editing)
+// Background PDF upload
 async function startBackgroundPdfUpload(
   file: File,
   existing: PdfItem | null,
@@ -648,7 +778,6 @@ async function startBackgroundPdfUpload(
 
     updateUploadJob(jobId, { percent: 96, stage: 'Saving link to Supabase…' });
 
-    // Read latest version of the item in case user navigated or updated while uploading
     const latestExisting = existing ? (items[existing.id] as PdfItem | undefined) ?? existing : null;
     const ver: PdfVersion = {
       asset: uploaded.id,
@@ -682,6 +811,16 @@ async function startBackgroundPdfUpload(
   }
 }
 
+// Menu bindings
+$('menuBtn').onclick = (e) => {
+  e.stopPropagation();
+  toggleMenu();
+};
+document.addEventListener('click', (e) => {
+  const wrap = document.querySelector('.menu-wrap');
+  if (wrap && !wrap.contains(e.target as Node)) closeMenu();
+});
+
 // Event bindings
 $('file').onchange = () => {
   const input = $<HTMLInputElement>('file');
@@ -695,7 +834,6 @@ $('file').onchange = () => {
     return;
   }
 
-  // Fire-and-forget: user can immediately keep using the app
   void startBackgroundPdfUpload(file, existing, place);
 };
 
@@ -806,6 +944,7 @@ $('tHome').onclick = () => {
   tab = 'home';
   site = null;
   filter = 'All';
+  searchQuery = '';
   saveUiState();
   render();
 };
@@ -821,11 +960,13 @@ $('tQuotes').onclick = () => {
   tab = 'quotes';
   site = null;
   folder = null;
+  searchQuery = '';
   saveUiState();
   render();
 };
 
 $('bNotify').onclick = async () => {
+  closeMenu();
   if (!('Notification' in window)) {
     setMessage('Install the app first to use reminders.');
     return;
@@ -837,6 +978,7 @@ $('bNotify').onclick = async () => {
 };
 
 $('bBackup').onclick = () => {
+  closeMenu();
   const a = el('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' }));
   a.download = `worksheet-backup-${day(0)}.json`;
@@ -844,6 +986,7 @@ $('bBackup').onclick = () => {
 };
 
 $('bOut').onclick = async () => {
+  closeMenu();
   try {
     await signOut();
   } finally {
@@ -856,6 +999,8 @@ $('bLogin').onclick = async () => {
   $('lErr').textContent = '';
   try {
     await signInWithEmail($<HTMLInputElement>('lEmail').value, $<HTMLInputElement>('lPass').value);
+    const session = await getSession();
+    setProfileLabel(session?.user?.email);
     $<HTMLDialogElement>('login').close();
     startApp();
   } catch (err) {
@@ -880,8 +1025,11 @@ async function init(): Promise<void> {
   }
   try {
     const session = await getSession();
-    if (session) startApp();
-    else {
+    if (session) {
+      setProfileLabel(session.user?.email);
+      startApp();
+    } else {
+      setProfileLabel(null);
       setMessage('');
       $<HTMLDialogElement>('login').showModal();
     }
@@ -890,7 +1038,6 @@ async function init(): Promise<void> {
   }
 
   document.addEventListener('visibilitychange', () => {
-    // Don't interrupt active background PDF uploads when switching back to the app
     if (
       !document.hidden &&
       ready &&

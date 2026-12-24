@@ -11,19 +11,31 @@
   </head>
   <body>
     <main>
-      <h1>Kuldeep’s Worksheet</h1>
+      <header class="app-header">
+        <h1>Kuldeep’s Worksheet</h1>
+        <div class="menu-wrap">
+          <button id="menuBtn" type="button" class="menu-btn" aria-label="Open menu" aria-expanded="false">☰</button>
+          <div id="menuPanel" class="menu-panel" hidden>
+            <div class="menu-profile">
+              <span class="mute">Logged in as</span>
+              <strong id="profileName">—</strong>
+            </div>
+            <button id="bNotify" type="button">🔔 Reminders</button>
+            <button id="bBackup" type="button">💾 Backup</button>
+            <button id="bOut" type="button" class="menu-logout">Log out</button>
+          </div>
+        </div>
+      </header>
+
       <p id="msg" class="mute" role="status">Loading your work…</p>
-      <div class="row">
+
+      <div class="row nav-tabs">
         <button id="tHome" type="button">🏠 Home</button>
         <button id="tSites" type="button">📁 Sites</button>
         <button id="tQuotes" type="button">🧾 Quotes</button>
       </div>
+
       <div id="view"></div>
-      <p class="row">
-        <button id="bNotify" type="button">🔔 Reminders</button>
-        <button id="bBackup" type="button">💾 Backup</button>
-        <button id="bOut" type="button">Log out</button>
-      </p>
     </main>
 
     <button id="add" type="button">+ Add work</button>
