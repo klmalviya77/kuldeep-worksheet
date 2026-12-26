@@ -949,17 +949,7 @@ function renderOrders(view: HTMLElement): void {
   );
   view.append(toolbar);
 
-  const wrap = el('div', 'order-wrap');
-  const table = el('table', 'order-table');
-  const thead = el('thead');
-  const hr = el('tr');
-  ['CLIENT NAME', 'DATE', 'PRODUCT', 'PCS', 'NOS', 'BRAND', 'ORDER', 'STATUS RECEIVED', 'DELIVERY', 'REMARKS', 'EDIT'].forEach((h) => {
-    hr.append(el('th', '', h));
-  });
-  thead.append(hr);
-  table.append(thead);
-
-    const colWidths = loadOrderColWidths();
+  const colWidths = loadOrderColWidths();
   const wrap = el('div', 'order-wrap');
   const table = el('table', 'order-table');
 
