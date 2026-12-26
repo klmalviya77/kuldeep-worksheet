@@ -477,3 +477,88 @@ label { display: block; margin-bottom: 10px; font-weight: 600; }
     padding: 22px;
   }
 }
+
+/* Excel-like Order Sheet */
+.sheet-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin: 10px 0;
+  padding-bottom: 4px;
+}
+
+.sheet-tabs button {
+  white-space: nowrap;
+  font-size: 13px;
+  padding: 7px 12px;
+}
+
+.order-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 8px 0 12px;
+}
+
+.order-toolbar input[type="search"] {
+  flex: 1;
+  min-width: 180px;
+}
+
+.order-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
+.order-table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.order-table th,
+.order-table td {
+  border: 1px solid var(--line);
+  padding: 7px 9px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.order-table th {
+  position: sticky;
+  top: 0;
+  background: var(--blue);
+  color: var(--on);
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.order-table tr:nth-child(even) td {
+  background: rgba(29, 78, 137, 0.03);
+}
+
+.order-table tr:hover td {
+  background: rgba(255, 197, 61, 0.14);
+}
+
+.st-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.st-done { background: rgba(31, 122, 77, 0.16); color: var(--green); }
+.st-pending { background: rgba(198, 47, 59, 0.14); color: var(--red); }
+.st-stock { background: rgba(29, 78, 137, 0.14); color: var(--blue); }
+.st-other { background: rgba(255, 197, 61, 0.25); color: var(--ink); }

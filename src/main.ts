@@ -1,12 +1,14 @@
 import './styles/main.css';
 import { createDriveAssetProvider } from './api/drive';
-import { loadAllItems, saveItem, softDeleteItem } from './api/repository';
+import { bulkSaveItems, loadAllItems, saveItem, softDeleteItem } from './api/repository';
 import { getSession, signInWithEmail, signOut } from './api/supabase';
 import { isSupabaseConfigured } from './config';
+import { parseOrderExcelFile } from './utils/excelImport';
 import type {
   AssetProvider,
   FilterName,
   ItemRecord,
+  OrderItem,
   PdfItem,
   PdfVersion,
   Priority,
@@ -54,6 +56,11 @@ let assets: AssetProvider | null = null;
 let pdfTarget: PdfItem | null = null;
 let uploadJobs: UploadJob[] = [];
 
+const DEFAULT_SHEETS = ['ORDER SHEET 2026', 'SAMPLE SHEET', 'OCT-2026'];
+let orderSheet = DEFAULT_SHEETS[0];
+let orderFilter: 'ALL' | 'PENDING' | 'DONE' = 'ALL';
+let orderSearch = '';
+
 function setProfileLabel(email?: string | null): void {
   const label = $('profileName');
   if (!email) {
@@ -84,7 +91,7 @@ function loadUiState(): void {
     const raw = localStorage.getItem(UI_STATE_KEY);
     if (!raw) return;
     const saved = JSON.parse(raw) as Partial<UiState>;
-    const validTabs: TabName[] = ['home', 'sites', 'quotes'];
+    const validTabs: TabName[] = ['home', 'sites', 'quotes', 'orders'];
     const validFilters: FilterName[] = ['All', 'Pending', 'Running', 'Done', 'Late', 'Today', 'Tomorrow'];
 
     if (saved.tab && validTabs.includes(saved.tab)) tab = saved.tab;
@@ -156,6 +163,7 @@ function removeUploadJobLater(id: string, delayMs: number): void {
 const sameSite = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase();
 const all = (): WorksheetItem[] => Object.values(items);
 const tasks = (): TaskItem[] => all().filter((x): x is TaskItem => x.type === 'task');
+const orders = (): OrderItem[] => all().filter((x): x is OrderItem => x.type === 'order');
 const papers = (): (QuoteItem | PdfItem)[] =>
   all().filter((x): x is QuoteItem | PdfItem => x.type === 'quote' || x.type === 'pdf');
 const sites = (): string[] =>
@@ -176,6 +184,65 @@ const matchFilter: Record<FilterName, (t: TaskItem) => boolean> = {
 
 function setMessage(text: string): void {
   $('msg').textContent = text;
+}
+
+function confirmAction(title: string, message: string, yesText = 'Yes, delete'): Promise<boolean> {
+  return new Promise((resolve) => {
+    const dlg = el('dialog');
+    dlg.append(el('h2', '', title), el('p', '', message));
+
+    const actions = el('div', 'row');
+    const finish = (ok: boolean) => {
+      dlg.close();
+      dlg.remove();
+      resolve(ok);
+    };
+
+    const noBtn = btn('Cancel', '', () => finish(false));
+    const yesBtn = btn(yesText, 'primary', () => finish(true));
+    if (yesText.toLowerCase().includes('delete')) {
+      yesBtn.style.background = 'var(--red)';
+      yesBtn.style.borderColor = 'var(--red)';
+      yesBtn.style.color = '#fff';
+    }
+
+    actions.append(noBtn, yesBtn);
+    dlg.append(actions);
+    dlg.oncancel = (e) => {
+      e.preventDefault();
+      finish(false);
+    };
+    document.body.append(dlg);
+    dlg.showModal();
+  });
+}
+
+function chooseDeleteMode(title: string, singleLabel: string, allLabel: string): Promise<'single' | 'all' | null> {
+  return new Promise((resolve) => {
+    const dlg = el('dialog');
+    dlg.append(el('h2', '', title), el('p', 'mute', 'Choose what you want to delete:'));
+
+    const finish = (mode: 'single' | 'all' | null) => {
+      dlg.close();
+      dlg.remove();
+      resolve(mode);
+    };
+
+    const singleBtn = btn(singleLabel, 'wide', () => finish('single'));
+    const allBtn = btn(allLabel, 'primary wide', () => finish('all'));
+    allBtn.style.background = 'var(--red)';
+    allBtn.style.borderColor = 'var(--red)';
+    allBtn.style.color = '#fff';
+    const cancelBtn = btn('Cancel', 'wide', () => finish(null));
+
+    dlg.append(singleBtn, el('p'), allBtn, el('p'), cancelBtn);
+    dlg.oncancel = (e) => {
+      e.preventDefault();
+      finish(null);
+    };
+    document.body.append(dlg);
+    dlg.showModal();
+  });
 }
 
 function needAuth(): void {
@@ -351,7 +418,6 @@ function renderGlobalSearchResults(box: HTMLElement, query: string): void {
 function renderTaskList(box: HTMLElement): void {
   const q = searchQuery.trim().toLowerCase();
 
-  // On Home, typing triggers GLOBAL search across Work, Sites, Quotes & PDFs
   if (!site && tab === 'home' && q) {
     renderGlobalSearchResults(box, q);
     return;
@@ -441,10 +507,45 @@ function pdfCard(item: PdfItem): HTMLDivElement {
   uploadBtn.disabled = !assets;
 
   const delBtn = btn('Delete', '', async () => {
-    if (delBtn.textContent === 'Delete') {
-      delBtn.textContent = 'Delete all versions?';
-      return;
+    if (item.files.length > 1) {
+      const mode = await chooseDeleteMode(
+        'Delete PDF quotation',
+        `Delete latest only (${item.files[item.files.length - 1].name})`,
+        `Delete ALL versions (${item.files.length})`
+      );
+      if (!mode) return;
+
+      if (mode === 'single') {
+        const latest = item.files[item.files.length - 1];
+        const remaining = item.files.slice(0, -1);
+        const ok = await put({
+          ...item,
+          pdf_path: remaining[remaining.length - 1]?.url || '',
+          files: remaining
+        });
+        if (ok && assets && latest.asset) {
+          try {
+            await assets.remove(latest.asset);
+          } catch {
+            // Keep DB update successful
+          }
+        }
+        return;
+      }
+
+      const confirmed = await confirmAction(
+        'Confirm delete all',
+        `Is PDF ke sabhi ${item.files.length} versions delete ho jayenge. Pakka delete karna hai?`
+      );
+      if (!confirmed) return;
+    } else {
+      const confirmed = await confirmAction(
+        'Delete PDF?',
+        `“${item.files[0]?.name || 'PDF'}” delete ho jayegi. Pakka delete karna hai?`
+      );
+      if (!confirmed) return;
     }
+
     await remove(item.id);
     if (!items[item.id] && assets) {
       for (const ver of item.files) {
@@ -556,6 +657,302 @@ function renderQuotes(view: HTMLElement): void {
   }
 }
 
+// Excel-like Order Sheet helpers
+function statusPillClass(val: string): string {
+  const v = val.trim().toUpperCase();
+  if (v === 'DONE') return 'st-pill st-done';
+  if (v === 'PENDING') return 'st-pill st-pending';
+  if (v.includes('STOCK')) return 'st-pill st-stock';
+  return 'st-pill st-other';
+}
+
+function nextOrderStatus(val: string): string {
+  const v = val.trim().toUpperCase();
+  if (v === 'PENDING') return 'DONE';
+  if (v === 'DONE') return 'PENDING';
+  return 'DONE';
+}
+
+function exportOrdersCsv(rows: OrderItem[]): void {
+  const header = ['CLIENT NAME', 'DATE', 'PRODUCT', 'PCS', 'NOS', 'BRAND', 'ORDER', 'STATUS RECEIVED', 'DELIVERY', 'REMARKS'];
+  const esc = (s: string) => `"${String(s || '').replace(/"/g, '""')}"`;
+  const lines = [
+    header.map(esc).join(','),
+    ...rows.map((r) =>
+      [r.client, r.date, r.product, r.unit, r.nos, r.brand, r.orderStatus, r.statusReceived, r.delivery, r.remarks]
+        .map(esc)
+        .join(',')
+    )
+  ];
+  const a = el('a');
+  a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = `${orderSheet.replace(/\s+/g, '_')}.csv`;
+  a.click();
+}
+
+function pickExcelImport(): void {
+  if (!ready) {
+    needAuth();
+    return;
+  }
+
+  let input = document.getElementById('excelInput') as HTMLInputElement | null;
+  if (!input) {
+    input = document.createElement('input');
+    input.id = 'excelInput';
+    input.type = 'file';
+    input.accept = '.xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel';
+    input.hidden = true;
+    document.body.append(input);
+  }
+
+  input.value = '';
+  input.onchange = async () => {
+    const file = input?.files?.[0];
+    if (!file) return;
+
+    setMessage(`Reading “${file.name}”…`);
+    try {
+      const parsed = await parseOrderExcelFile(file);
+      if (!parsed.length) {
+        setMessage('Excel mein koi valid order rows nahi mile. Headers check karein (CLIENT NAME, PRODUCT).');
+        return;
+      }
+
+      const ok = await confirmAction(
+        'Import Excel?',
+        `“${file.name}” se ${parsed.length} rows import hongi. Continue karein?`,
+        'Yes, import'
+      );
+      if (!ok) {
+        setMessage('');
+        return;
+      }
+
+      setMessage(`Importing ${parsed.length} rows to Supabase…`);
+      await bulkSaveItems(parsed);
+      for (const row of parsed) items[row.id] = row;
+
+      orderSheet = parsed[0].sheet;
+      render();
+      setMessage(`✅ ${parsed.length} Excel rows successfully import ho gayi!`);
+    } catch (err) {
+      setMessage(`Excel import failed: ${formatError(err)}`);
+      console.error('Excel import error:', err);
+    }
+  };
+
+  input.click();
+}
+
+function openOrderDialog(existing: OrderItem | null): void {
+  if (!ready) {
+    needAuth();
+    return;
+  }
+  const dlg = el('dialog');
+  dlg.append(el('h2', '', existing ? 'Edit Order Row' : `Add Row — ${orderSheet}`));
+
+  const mkField = (labelText: string, val: string, placeholder = '') => {
+    const lbl = el('label', '', labelText);
+    const inp = el('input');
+    inp.value = val;
+    inp.placeholder = placeholder;
+    lbl.append(inp);
+    dlg.append(lbl);
+    return inp;
+  };
+
+  const fClient = mkField('CLIENT NAME', existing?.client || '');
+  const fDate = mkField('DATE', existing?.date || dmy(day(0)), 'DD/MM/YYYY');
+  const fProduct = mkField('PRODUCT', existing?.product || '');
+
+  const rowUnitNos = el('div', 'row');
+  const lUnit = el('label', '', 'PCS / UNIT');
+  const fUnit = el('input');
+  fUnit.value = existing?.unit || 'PCS';
+  lUnit.append(fUnit);
+  const lNos = el('label', '', 'NOS / QTY');
+  const fNos = el('input');
+  fNos.value = existing?.nos || '';
+  lNos.append(fNos);
+  rowUnitNos.append(lUnit, lNos);
+  dlg.append(rowUnitNos);
+
+  const fBrand = mkField('BRAND', existing?.brand || '');
+  const fOrder = mkField('ORDER', existing?.orderStatus || 'PENDING', 'PENDING / DONE');
+  const fRecv = mkField('STATUS RECEIVED', existing?.statusReceived || 'PENDING', 'PENDING / DONE / IN STOCK');
+  const fDeliv = mkField('DELIVERY', existing?.delivery || 'PENDING', 'PENDING / DONE / SELF');
+  const fRemarks = mkField('REMARKS', existing?.remarks || '');
+
+  const err = el('p');
+  dlg.append(err);
+
+  const acts = el('div', 'row');
+  const close = () => {
+    dlg.close();
+    dlg.remove();
+  };
+
+  if (existing) {
+    acts.append(
+      btn('Delete', '', async () => {
+        if (await confirmAction('Delete row?', `“${existing.product || existing.client}” delete karein?`)) {
+          close();
+          await remove(existing.id);
+        }
+      })
+    );
+  }
+
+  acts.append(
+    btn('Cancel', '', close),
+    btn('Save', 'primary', () => {
+      if (!fClient.value.trim() && !fProduct.value.trim()) {
+        err.textContent = 'Please enter client name or product.';
+        return;
+      }
+      const next: OrderItem = {
+        id: existing ? existing.id : newId(),
+        type: 'order',
+        sheet: existing ? existing.sheet : orderSheet,
+        client: fClient.value.trim(),
+        date: fDate.value.trim(),
+        product: fProduct.value.trim(),
+        unit: fUnit.value.trim() || 'PCS',
+        nos: fNos.value.trim(),
+        brand: fBrand.value.trim(),
+        orderStatus: fOrder.value.trim() || 'PENDING',
+        statusReceived: fRecv.value.trim() || 'PENDING',
+        delivery: fDeliv.value.trim() || 'PENDING',
+        remarks: fRemarks.value.trim()
+      };
+      close();
+      void put(next);
+    })
+  );
+  dlg.append(acts);
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+function renderOrders(view: HTMLElement): void {
+  const sheetNames = [...new Set([...DEFAULT_SHEETS, ...orders().map((o) => o.sheet)])];
+  if (!sheetNames.includes(orderSheet)) orderSheet = sheetNames[0];
+
+  const sheetBar = el('div', 'sheet-tabs');
+  sheetNames.forEach((s) => {
+    sheetBar.append(
+      btn(s, s === orderSheet ? 'on' : '', () => {
+        orderSheet = s;
+        render();
+      })
+    );
+  });
+  view.append(sheetBar);
+
+  const q = orderSearch.trim().toLowerCase();
+  const sheetRows = orders().filter((o) => o.sheet === orderSheet);
+  const filtered = sheetRows.filter((o) => {
+    const isAllDone =
+      o.orderStatus.toUpperCase() === 'DONE' &&
+      o.statusReceived.toUpperCase() === 'DONE' &&
+      o.delivery.toUpperCase() === 'DONE';
+    if (orderFilter === 'DONE' && !isAllDone) return false;
+    if (orderFilter === 'PENDING' && isAllDone) return false;
+    if (!q) return true;
+    return `${o.client} ${o.date} ${o.product} ${o.brand} ${o.remarks} ${o.orderStatus} ${o.statusReceived} ${o.delivery}`
+      .toLowerCase()
+      .includes(q);
+  });
+
+  const toolbar = el('div', 'order-toolbar');
+  const search = el('input');
+  search.type = 'search';
+  search.placeholder = 'Search client, product, brand, remarks…';
+  search.value = orderSearch;
+  search.oninput = () => {
+    orderSearch = search.value;
+    render();
+  };
+
+  toolbar.append(
+    search,
+    btn('+ Add Row', 'primary', () => openOrderDialog(null)),
+    btn('⬆ Import Excel', '', () => pickExcelImport()),
+    btn(`All (${sheetRows.length})`, orderFilter === 'ALL' ? 'on' : '', () => {
+      orderFilter = 'ALL';
+      render();
+    }),
+    btn('Pending', orderFilter === 'PENDING' ? 'on' : '', () => {
+      orderFilter = 'PENDING';
+      render();
+    }),
+    btn('Done', orderFilter === 'DONE' ? 'on' : '', () => {
+      orderFilter = 'DONE';
+      render();
+    }),
+    btn('⬇ CSV', '', () => exportOrdersCsv(filtered))
+  );
+  view.append(toolbar);
+
+  const wrap = el('div', 'order-wrap');
+  const table = el('table', 'order-table');
+  const thead = el('thead');
+  const hr = el('tr');
+  ['CLIENT NAME', 'DATE', 'PRODUCT', 'PCS', 'NOS', 'BRAND', 'ORDER', 'STATUS RECEIVED', 'DELIVERY', 'REMARKS', 'EDIT'].forEach((h) => {
+    hr.append(el('th', '', h));
+  });
+  thead.append(hr);
+  table.append(thead);
+
+  const tbody = el('tbody');
+  filtered.forEach((o) => {
+    const tr = el('tr');
+    tr.append(
+      el('td', '', o.client),
+      el('td', '', o.date),
+      el('td', '', o.product),
+      el('td', '', o.unit),
+      el('td', '', o.nos),
+      el('td', '', o.brand)
+    );
+
+    const makeToggleCell = (val: string, field: 'orderStatus' | 'statusReceived' | 'delivery') => {
+      const td = el('td');
+      const pill = el('span', statusPillClass(val), val || '—');
+      pill.title = 'Click to toggle DONE / PENDING';
+      pill.onclick = () => void put({ ...o, [field]: nextOrderStatus(val) });
+      td.append(pill);
+      return td;
+    };
+
+    tr.append(
+      makeToggleCell(o.orderStatus, 'orderStatus'),
+      makeToggleCell(o.statusReceived, 'statusReceived'),
+      makeToggleCell(o.delivery, 'delivery'),
+      el('td', '', o.remarks)
+    );
+
+    const editTd = el('td');
+    editTd.append(btn('✏️', '', () => openOrderDialog(o)));
+    tr.append(editTd);
+    tbody.append(tr);
+  });
+
+  if (!filtered.length) {
+    const emptyTr = el('tr');
+    const emptyTd = el('td', 'mute', 'No rows found. Tap “+ Add Row” or “⬆ Import Excel”.');
+    emptyTd.colSpan = 11;
+    emptyTr.append(emptyTd);
+    tbody.append(emptyTr);
+  }
+
+  table.append(tbody);
+  wrap.append(table);
+  view.append(wrap);
+}
+
 function render(): void {
   saveUiState();
 
@@ -565,10 +962,16 @@ function render(): void {
   $('tHome').className = tab === 'home' ? 'on' : '';
   $('tSites').className = tab === 'sites' ? 'on' : '';
   $('tQuotes').className = tab === 'quotes' ? 'on' : '';
-  $('add').hidden = tab === 'quotes';
+  $('tOrders').className = tab === 'orders' ? 'on' : '';
+  $('add').hidden = tab === 'quotes' || tab === 'orders';
 
   if (tab === 'quotes') {
     renderQuotes(view);
+    return;
+  }
+
+  if (tab === 'orders') {
+    renderOrders(view);
     return;
   }
 
@@ -596,7 +999,6 @@ function render(): void {
     return;
   }
 
-  // Open Site header (compact so Pending / Running / Done stays RIGHT at the top)
   if (site) {
     const topBar = el('div', 'site-top-bar');
     topBar.append(
@@ -612,7 +1014,6 @@ function render(): void {
     view.append(topBar);
   }
 
-  // Pending / Running / Done stats bar (always at the top!)
   const mine = tasks().filter((t) => !site || sameSite(t.site, site));
   const count = (f: FilterName): number => mine.filter(matchFilter[f]).length;
   const pickFilter = (f: FilterName) => () => {
@@ -651,7 +1052,6 @@ function render(): void {
   view.append(stats, chips, search, listBox);
   renderTaskList(listBox);
 
-  // Site location / details card neatly below the site's work list
   if (site) {
     const info = siteInfo(site);
     const infoCard = el('div', 'box site-info-card');
@@ -862,14 +1262,41 @@ $('qSave').onclick = () => {
   void put(item);
   $<HTMLDialogElement>('qdlg').close();
 };
-$('qDel').onclick = () => {
+$('qDel').onclick = async () => {
   if (!qOld) return;
-  if ($('qDel').textContent === 'Delete') {
-    $('qDel').textContent = 'Delete all versions?';
-    return;
-  }
-  void remove(qOld.id);
+  const target = qOld;
   $<HTMLDialogElement>('qdlg').close();
+
+  if (target.revs.length > 1) {
+    const mode = await chooseDeleteMode(
+      `Delete “${target.name}”`,
+      'Delete latest revision only',
+      `Delete ALL revisions (${target.revs.length})`
+    );
+    if (!mode) return;
+
+    if (mode === 'single') {
+      await put({
+        ...target,
+        revs: target.revs.slice(0, -1)
+      });
+      return;
+    }
+
+    const confirmed = await confirmAction(
+      'Confirm delete all',
+      `“${target.name}” ke sabhi ${target.revs.length} versions delete ho jayenge. Pakka delete karna hai?`
+    );
+    if (!confirmed) return;
+  } else {
+    const confirmed = await confirmAction(
+      'Delete quotation?',
+      `“${target.name}” delete ho jayega. Pakka delete karna hai?`
+    );
+    if (!confirmed) return;
+  }
+
+  await remove(target.id);
 };
 
 $('sClose').onclick = () => $<HTMLDialogElement>('sdlg').close();
@@ -958,6 +1385,14 @@ $('tSites').onclick = () => {
 };
 $('tQuotes').onclick = () => {
   tab = 'quotes';
+  site = null;
+  folder = null;
+  searchQuery = '';
+  saveUiState();
+  render();
+};
+$('tOrders').onclick = () => {
+  tab = 'orders';
   site = null;
   folder = null;
   searchQuery = '';
@@ -1078,6 +1513,5 @@ async function init(): Promise<void> {
     }
   });
 }
-
 
 void init();

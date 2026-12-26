@@ -1,5 +1,6 @@
 import type {
   ItemRecord,
+  OrderItem,
   PdfItem,
   PdfVersion,
   Priority,
@@ -18,7 +19,8 @@ const TABLE_BY_TYPE: Record<WorksheetItem['type'], TableName> = {
   site: 'kw_sites',
   task: 'kw_work',
   quote: 'kw_quotes',
-  pdf: 'kw_pdfs'
+  pdf: 'kw_pdfs',
+  order: 'kw_orders'
 };
 
 const tableIndex: Record<string, TableName> = {};
@@ -63,6 +65,25 @@ function rowToItem(type: WorksheetItem['type'], row: Record<string, unknown>): W
       place: String(row.site ?? ''),
       status: (row.status as QuoteStatus) || 'Draft',
       revs: asArray<QuoteRevision>(row.revisions)
+    };
+    return item;
+  }
+
+  if (type === 'order') {
+    const item: OrderItem = {
+      id,
+      type: 'order',
+      sheet: String(row.sheet_name ?? 'ORDER SHEET 2026'),
+      client: String(row.client_name ?? ''),
+      date: String(row.order_date ?? ''),
+      product: String(row.product ?? ''),
+      unit: String(row.unit ?? 'PCS'),
+      nos: String(row.nos ?? ''),
+      brand: String(row.brand ?? ''),
+      orderStatus: String(row.order_status ?? 'PENDING'),
+      statusReceived: String(row.status_received ?? 'PENDING'),
+      delivery: String(row.delivery_status ?? 'PENDING'),
+      remarks: String(row.remarks ?? '')
     };
     return item;
   }
@@ -116,12 +137,28 @@ function itemToRow(item: WorksheetItem): Record<string, unknown> {
     };
   }
 
+  if (item.type === 'order') {
     return {
+      ...base,
+      sheet_name: item.sheet,
+      client_name: item.client,
+      order_date: item.date,
+      product: item.product,
+      unit: item.unit,
+      nos: item.nos,
+      brand: item.brand,
+      order_status: item.orderStatus,
+      status_received: item.statusReceived,
+      delivery_status: item.delivery,
+      remarks: item.remarks
+    };
+  }
+
+  return {
     ...base,
     site: item.place,
     files: item.files
   };
-
 }
 
 export async function loadAllItems(): Promise<ItemRecord> {
@@ -152,6 +189,30 @@ export async function saveItem(item: WorksheetItem): Promise<void> {
   if (error) throw error;
 
   tableIndex[item.id] = table;
+}
+
+export async function bulkSaveItems(list: WorksheetItem[]): Promise<void> {
+  if (!list.length) return;
+  const sb = getSupabaseClient();
+  const byTable = new Map<TableName, Record<string, unknown>[]>();
+
+  for (const item of list) {
+    const table = TABLE_BY_TYPE[item.type];
+    const rows = byTable.get(table) ?? [];
+    rows.push(itemToRow(item));
+    byTable.set(table, rows);
+    tableIndex[item.id] = table;
+  }
+
+  // Upsert in chunks of 100 for fast, safe bulk Excel import
+  const CHUNK_SIZE = 100;
+  for (const [table, rows] of byTable.entries()) {
+    for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+      const chunk = rows.slice(i, i + CHUNK_SIZE);
+      const { error } = await sb.from(table).upsert(chunk);
+      if (error) throw error;
+    }
+  }
 }
 
 export async function softDeleteItem(id: string, fallbackType?: WorksheetItem['type']): Promise<void> {

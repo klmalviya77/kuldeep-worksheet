@@ -1,7 +1,7 @@
 export type WorkStatus = 'Pending' | 'Running' | 'Done';
 export type Priority = 'Normal' | 'Urgent';
 export type QuoteStatus = 'Draft' | 'Sent' | 'Approved' | 'Rejected';
-export type TabName = 'home' | 'sites' | 'quotes';
+export type TabName = 'home' | 'sites' | 'quotes' | 'orders';
 export type FilterName = 'All' | 'Pending' | 'Running' | 'Done' | 'Late' | 'Today' | 'Tomorrow';
 
 export type UploadProgressFn = (percent: number, stage: string) => void;
@@ -56,7 +56,23 @@ export interface PdfItem {
   files: PdfVersion[];
 }
 
-export type WorksheetItem = SiteItem | TaskItem | QuoteItem | PdfItem;
+export interface OrderItem {
+  id: string;
+  type: 'order';
+  sheet: string;
+  client: string;
+  date: string;
+  product: string;
+  unit: string;
+  nos: string;
+  brand: string;
+  orderStatus: string;
+  statusReceived: string;
+  delivery: string;
+  remarks: string;
+}
+
+export type WorksheetItem = SiteItem | TaskItem | QuoteItem | PdfItem | OrderItem;
 
 export type ItemRecord = Record<string, WorksheetItem>;
 
@@ -70,4 +86,4 @@ export interface AssetProvider {
   remove: (fileId: string) => Promise<void>;
 }
 
-export type TableName = 'kw_sites' | 'kw_work' | 'kw_quotes' | 'kw_pdfs';
+export type TableName = 'kw_sites' | 'kw_work' | 'kw_quotes' | 'kw_pdfs' | 'kw_orders';
