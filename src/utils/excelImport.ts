@@ -29,6 +29,8 @@ export async function parseOrderExcelFile(file: File): Promise<OrderItem[]> {
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
   const imported: OrderItem[] = [];
+ const fileLabel = file.name.replace(/\.(xlsx|xls|csv)$/i, '').trim() || 'Excel';
+
 
   for (const sheetName of workbook.SheetNames) {
     const ws = workbook.Sheets[sheetName];
@@ -68,10 +70,10 @@ export async function parseOrderExcelFile(file: File): Promise<OrderItem[]> {
       const product = iProduct >= 0 ? cleanText(row[iProduct]) : '';
       if (!client && !product) continue;
 
-      imported.push({
+       imported.push({
         id: newId(),
         type: 'order',
-        sheet: sheetName.trim(),
+        sheet: `${fileLabel} · ${sheetName.trim()}`,
         client,
         date: iDate >= 0 ? formatCellDate(row[iDate]) : '',
         product,

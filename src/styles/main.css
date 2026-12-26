@@ -562,3 +562,34 @@ label { display: block; margin-bottom: 10px; font-weight: 600; }
 .st-pending { background: rgba(198, 47, 59, 0.14); color: var(--red); }
 .st-stock { background: rgba(29, 78, 137, 0.14); color: var(--blue); }
 .st-other { background: rgba(255, 197, 61, 0.25); color: var(--ink); }
+
+.order-table {
+  table-layout: fixed;
+}
+
+.order-table th {
+  position: sticky;
+  top: 0;
+  overflow: visible;
+}
+
+.order-table td {
+  overflow-wrap: anywhere;
+}
+
+.col-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  z-index: 5;
+}
+
+.col-resizer:hover,
+.col-resizer.resizing {
+  background: var(--yellow);
+}

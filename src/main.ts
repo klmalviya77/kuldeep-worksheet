@@ -61,6 +61,57 @@ let orderSheet = DEFAULT_SHEETS[0];
 let orderFilter: 'ALL' | 'PENDING' | 'DONE' = 'ALL';
 let orderSearch = '';
 
+const ORDER_COL_WIDTHS_KEY = 'kw_order_col_widths';
+const DEFAULT_COL_WIDTHS = [160, 95, 240, 65, 65, 100, 95, 120, 95, 180, 56];
+
+function loadOrderColWidths(): number[] {
+  try {
+    const raw = localStorage.getItem(ORDER_COL_WIDTHS_KEY);
+    if (!raw) return [...DEFAULT_COL_WIDTHS];
+    const parsed = JSON.parse(raw) as unknown;
+    if (Array.isArray(parsed) && parsed.length === DEFAULT_COL_WIDTHS.length) {
+      return parsed.map((n, i) => (typeof n === 'number' && n >= 44 ? n : DEFAULT_COL_WIDTHS[i]));
+    }
+  } catch {
+    // Ignore corrupted widths
+  }
+  return [...DEFAULT_COL_WIDTHS];
+}
+
+function saveOrderColWidths(widths: number[]): void {
+  try {
+    localStorage.setItem(ORDER_COL_WIDTHS_KEY, JSON.stringify(widths));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+async function deleteOrderSheet(sheetName: string): Promise<void> {
+  const sheetRows = orders().filter((o) => o.sheet === sheetName);
+  if (!sheetRows.length) {
+    setMessage('Is sheet mein delete karne ke liye koi rows nahi hain.');
+    return;
+  }
+
+  const ok = await confirmAction(
+    'Delete entire sheet?',
+    `“${sheetName}” ki sabhi ${sheetRows.length} rows delete ho jayengi. Pakka delete karna hai?`,
+    'Yes, delete'
+  );
+  if (!ok) return;
+
+  setMessage(`Deleting ${sheetRows.length} rows from “${sheetName}”…`);
+  for (const row of sheetRows) {
+    await remove(row.id);
+  }
+
+  const remainingSheets = [...new Set([...DEFAULT_SHEETS, ...orders().map((o) => o.sheet)])];
+  orderSheet = remainingSheets[0] || DEFAULT_SHEETS[0];
+  render();
+  setMessage(`✅ “${sheetName}” delete ho gayi.`);
+}
+
+
 function setProfileLabel(email?: string | null): void {
   const label = $('profileName');
   if (!email) {
@@ -892,7 +943,9 @@ function renderOrders(view: HTMLElement): void {
       orderFilter = 'DONE';
       render();
     }),
-    btn('⬇ CSV', '', () => exportOrdersCsv(filtered))
+      btn('⬇ CSV', '', () => exportOrdersCsv(filtered)),
+    btn('🗑 Delete Sheet', '', () => void deleteOrderSheet(orderSheet))
+
   );
   view.append(toolbar);
 
@@ -906,6 +959,60 @@ function renderOrders(view: HTMLElement): void {
   thead.append(hr);
   table.append(thead);
 
+    const colWidths = loadOrderColWidths();
+  const wrap = el('div', 'order-wrap');
+  const table = el('table', 'order-table');
+
+  const colgroup = document.createElement('colgroup');
+  const colEls: HTMLTableColElement[] = [];
+  colWidths.forEach((w) => {
+    const col = document.createElement('col');
+    col.style.width = `${w}px`;
+    colEls.push(col);
+    colgroup.append(col);
+  });
+  table.append(colgroup);
+
+  const thead = el('thead');
+  const hr = el('tr');
+  const headers = ['CLIENT NAME', 'DATE', 'PRODUCT', 'PCS', 'NOS', 'BRAND', 'ORDER', 'STATUS RECEIVED', 'DELIVERY', 'REMARKS', 'EDIT'];
+  headers.forEach((h, idx) => {
+    const th = el('th', '', h);
+    const resizer = el('div', 'col-resizer');
+    resizer.title = 'Drag to resize column';
+    resizer.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startWidth = colWidths[idx];
+      resizer.classList.add('resizing');
+      resizer.setPointerCapture(e.pointerId);
+
+      const onMove = (ev: PointerEvent) => {
+        const nextW = Math.max(44, Math.round(startWidth + (ev.clientX - startX)));
+        colWidths[idx] = nextW;
+        colEls[idx].style.width = `${nextW}px`;
+      };
+
+      const onUp = () => {
+        resizer.classList.remove('resizing');
+        resizer.removeEventListener('pointermove', onMove);
+        resizer.removeEventListener('pointerup', onUp);
+        resizer.removeEventListener('pointercancel', onUp);
+        saveOrderColWidths(colWidths);
+      };
+
+      resizer.addEventListener('pointermove', onMove);
+      resizer.addEventListener('pointerup', onUp);
+      resizer.addEventListener('pointercancel', onUp);
+    });
+    th.append(resizer);
+    hr.append(th);
+  });
+  thead.append(hr);
+  table.append(thead);
+
+  
   const tbody = el('tbody');
   filtered.forEach((o) => {
     const tr = el('tr');
